@@ -2,6 +2,20 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../store/AuthContext.tsx';
 
+function formatAuthError(err: unknown): string {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+
+  if (code === 'auth/unauthorized-domain') {
+    return `Domain "${host}" is not authorized in Firebase Authentication. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Google sign-in popup was closed before completing registration. Please try again.';
+  }
+  if (err instanceof Error) return err.message;
+  return 'Registration failed.';
+}
+
 export default function RegisterPage() {
   const navigate = useNavigate();
   const { isFullyAuthenticated, verifySiteGate, loginWithGoogle, registerAccount, firebaseUser } = useAuth();
@@ -36,13 +50,24 @@ export default function RegisterPage() {
       if (!firebaseUser) {
         try {
           await loginWithGoogle();
-        } catch {
-          await registerAccount(trimmedEmail, password, username.trim());
+        } catch (googleErr) {
+          const code =
+            typeof googleErr === 'object' && googleErr !== null && 'code' in googleErr
+              ? String((googleErr as { code?: unknown }).code)
+              : '';
+          if (code === 'auth/unauthorized-domain') {
+            throw googleErr;
+          }
+          try {
+            await registerAccount(trimmedEmail, password, username.trim());
+          } catch {
+            throw googleErr;
+          }
         }
       }
       navigate('/', { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Registration failed.');
+      setError(formatAuthError(err));
     } finally {
       setBusy(false);
     }

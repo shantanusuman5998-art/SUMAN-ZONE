@@ -1,7 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Lock, ShieldCheck } from 'lucide-react';
+import { Lock, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../store/AuthContext.tsx';
+
+function formatAuthError(err: unknown): string {
+  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+
+  if (code === 'auth/unauthorized-domain') {
+    return `Domain "${host}" is not authorized in Firebase Authentication. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return 'Google sign-in popup was closed before completing sign-in. Please try again.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email/Password sign-in is not enabled in Firebase Authentication. Complete sign-in via the Google popup.';
+  }
+  if (err instanceof Error) return err.message;
+  return 'Authentication failed.';
+}
 
 export default function LoginPage() {
   const navigate = useNavigate();
@@ -9,6 +29,9 @@ export default function LoginPage() {
     firebaseUser,
     isFullyAuthenticated,
     gateConfigured,
+    gateStatusLoading,
+    gateStatusError,
+    checkGateStatus,
     setupSiteGate,
     verifySiteGate,
     loginWithGoogle,
@@ -82,19 +105,31 @@ export default function LoginPage() {
       if (!firebaseUser) {
         try {
           await loginWithGoogle();
-        } catch {
-          // If Google popup fails or user cancelled, try Firebase email/password fallback
-          await loginWithEmail(trimmedEmail, password);
+        } catch (googleErr) {
+          const code =
+            typeof googleErr === 'object' && googleErr !== null && 'code' in googleErr
+              ? String((googleErr as { code?: unknown }).code)
+              : '';
+          if (code === 'auth/unauthorized-domain') {
+            throw googleErr;
+          }
+          try {
+            await loginWithEmail(trimmedEmail, password);
+          } catch {
+            throw googleErr;
+          }
         }
       }
 
       navigate('/', { replace: true });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Authentication failed.');
+      setError(formatAuthError(err));
     } finally {
       setBusy(false);
     }
   };
+
+  const showSetupForm = !gateStatusError && gateConfigured === false;
 
   return (
     <div className="mx-auto max-w-md px-4 py-14">
@@ -105,19 +140,34 @@ export default function LoginPage() {
         </div>
 
         <h1 className="font-display mt-2 text-2xl font-bold text-white">
-          {gateConfigured === false
+          {showSetupForm
             ? 'Configure Access Password'
             : mode === 'login'
               ? 'Sign In to SUMAN ZONE'
               : 'Reset Password'}
         </h1>
         <p className="mt-1.5 text-sm text-slate-400">
-          {gateConfigured === false
+          {showSetupForm
             ? 'Set the shared member access password once to lock the arcade portal.'
             : mode === 'login'
               ? 'Login is required to enter SUMAN ZONE and play games. Use an email ID containing sumanzone.'
               : 'Enter your account email to receive a password reset link.'}
         </p>
+
+        {gateStatusError && (
+          <div className="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
+            <p>{gateStatusError}</p>
+            <button
+              type="button"
+              onClick={() => void checkGateStatus()}
+              disabled={gateStatusLoading}
+              className="mt-2 inline-flex items-center gap-1.5 font-semibold text-amber-300 underline hover:text-white"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${gateStatusLoading ? 'animate-spin' : ''}`} />
+              Retry connection
+            </button>
+          </div>
+        )}
 
         {error && (
           <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-200">
@@ -130,7 +180,7 @@ export default function LoginPage() {
           </div>
         )}
 
-        {gateConfigured === false ? (
+        {showSetupForm ? (
           <form onSubmit={handleFirstRunSetup} className="mt-6 space-y-4">
             <div>
               <label className="block text-xs font-medium text-slate-300">Access Password</label>
@@ -197,16 +247,18 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              disabled={busy || gateConfigured === null}
+              disabled={busy || gateStatusLoading}
               className="h-11 w-full rounded-xl bg-indigo-600 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 disabled:opacity-50"
             >
               {busy
                 ? 'Verifying...'
-                : mode === 'reset'
-                  ? 'Send Reset Link'
-                  : firebaseUser
-                    ? 'Enter SUMAN ZONE'
-                    : 'Verify & Sign In with Google'}
+                : gateStatusLoading
+                  ? 'Checking portal...'
+                  : mode === 'reset'
+                    ? 'Send Reset Link'
+                    : firebaseUser
+                      ? 'Enter SUMAN ZONE'
+                      : 'Sign In to SUMAN ZONE'}
             </button>
           </form>
         )}

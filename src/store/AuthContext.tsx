@@ -20,6 +20,8 @@ interface AuthContextValue {
   gateToken: string | null;
   gateEmail: string | null;
   gateConfigured: boolean | null;
+  gateStatusLoading: boolean;
+  gateStatusError: string | null;
   isFullyAuthenticated: boolean;
   loading: boolean;
   syncError: string | null;
@@ -45,22 +47,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [gateToken, setGateToken] = useState<string | null>(null);
   const [gateEmail, setGateEmail] = useState<string | null>(null);
   const [gateConfigured, setGateConfigured] = useState<boolean | null>(null);
+  const [gateStatusLoading, setGateStatusLoading] = useState(true);
+  const [gateStatusError, setGateStatusError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncError, setSyncError] = useState<string | null>(null);
 
   const checkGateStatus = useCallback(async () => {
+    setGateStatusLoading(true);
     try {
       const res = await fetch('/api/gate/status');
-      if (res.ok) {
-        const d = await res.json();
-        const configured = Boolean(d.configured);
-        setGateConfigured(configured);
-        return configured;
+      const contentType = res.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) {
+        setGateStatusError(
+          'Backend API (/api) is unreachable on this deployment. Check Vercel serverless configuration and database environment variables.',
+        );
+        return false;
       }
+      const d = await res.json();
+      if (!res.ok || d.error) {
+        setGateStatusError(d.error || 'Failed to verify portal configuration.');
+        setGateConfigured(Boolean(d.configured));
+        return false;
+      }
+      const configured = Boolean(d.configured);
+      setGateConfigured(configured);
+      setGateStatusError(null);
+      return configured;
     } catch {
-      // Ignore transient errors
+      setGateStatusError('Unable to reach the SUMAN ZONE server. Please check your connection and retry.');
+      return false;
+    } finally {
+      setGateStatusLoading(false);
     }
-    return false;
   }, []);
 
   const syncWithBackend = useCallback(async (user: User | null) => {
@@ -90,20 +108,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const initGate = async () => {
-      const ok = await fetch('/api/gate/status')
-        .then(async (r) => (r.ok ? r.json() : null))
-        .catch(() => null);
-      if (active && ok && typeof ok.configured === 'boolean') {
-        setGateConfigured(ok.configured);
-      } else if (active) {
-        setTimeout(() => {
-          if (active) void checkGateStatus();
-        }, 1200);
-      }
-    };
-    void initGate();
+    void checkGateStatus();
 
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
@@ -116,7 +121,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
     });
     return () => {
-      active = false;
       unsubscribe();
     };
   }, [checkGateStatus, syncWithBackend]);
@@ -132,6 +136,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       throw new Error(data.error || 'Could not initialize access password.');
     }
     setGateConfigured(true);
+    setGateStatusError(null);
   };
 
   const verifySiteGate = async (email: string, password: string): Promise<string> => {
@@ -140,6 +145,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
     });
+    const contentType = res.headers.get('content-type') ?? '';
+    if (!contentType.includes('application/json')) {
+      throw new Error('Backend API (/api/gate/verify) is unavailable on this deployment.');
+    }
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.error || 'Invalid credentials.');
@@ -197,6 +206,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         gateToken,
         gateEmail,
         gateConfigured,
+        gateStatusLoading,
+        gateStatusError,
         isFullyAuthenticated,
         loading,
         syncError,
