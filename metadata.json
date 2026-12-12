@@ -1,0 +1,6 @@
+{
+  "name": "ARCADE ZONE",
+  "description": "Online arcade gaming platform with 15 playable browser games, verified score sessions, global leaderboards, daily challenges, and achievements.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
