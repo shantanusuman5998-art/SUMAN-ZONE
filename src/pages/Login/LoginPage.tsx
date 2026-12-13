@@ -3,21 +3,34 @@ import { Link, useNavigate } from 'react-router-dom';
 import { Lock, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../store/AuthContext.tsx';
 
+function getErrorCode(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    return String((err as { code?: unknown }).code);
+  }
+  return '';
+}
+
 function formatAuthError(err: unknown): string {
-  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const code = getErrorCode(err);
   const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
 
   if (code === 'auth/unauthorized-domain') {
-    return `Domain "${host}" is not authorized in Firebase Authentication. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`;
+    return `Domain "${host}" is not authorized in your suman-zone Firebase project. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`;
   }
   if (code === 'auth/popup-closed-by-user') {
-    return 'Google sign-in popup was closed before completing sign-in. Please try again.';
+    return 'Sign-in popup was closed before completing authentication. Please try again.';
   }
   if (code === 'auth/popup-blocked') {
-    return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
+    return 'Sign-in popup was blocked by your browser. Please allow popups and try again.';
   }
   if (code === 'auth/operation-not-allowed') {
-    return 'Email/Password sign-in is not enabled in Firebase Authentication. Complete sign-in via the Google popup.';
+    return 'Email/Password sign-in is disabled in your suman-zone Firebase project. Enable Email/Password (or Google) under Firebase Console → Authentication → Sign-in method.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Firebase requires passwords to be at least 6 characters long.';
+  }
+  if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
+    return 'Email password did not match your Firebase account. Try resetting your password or signing in with Google.';
   }
   if (err instanceof Error) return err.message;
   return 'Authentication failed.';
@@ -36,6 +49,7 @@ export default function LoginPage() {
     verifySiteGate,
     loginWithGoogle,
     loginWithEmail,
+    registerAccount,
     sendResetEmail,
   } = useAuth();
 
@@ -68,7 +82,7 @@ export default function LoginPage() {
     setError(null);
     try {
       await setupSiteGate(setupPassword);
-      setNotice('Access password saved. You can now sign in with a sumanzone email ID.');
+      setNotice('Access password saved. You can now verify your sumanzone email ID and enter.');
       setSetupPassword('');
       setSetupConfirm('');
     } catch (err) {
@@ -78,13 +92,57 @@ export default function LoginPage() {
     }
   };
 
-  const handleGateLogin = async (e: React.FormEvent) => {
+  const ensureFirebaseSession = async (trimmedEmail: string, accessPass: string, preferGoogle: boolean) => {
+    if (firebaseUser) return;
+
+    if (preferGoogle) {
+      await loginWithGoogle();
+      return;
+    }
+
+    // Try Firebase Email/Password sign-in first; auto-create if new member; fall back to Google if disabled
+    try {
+      await loginWithEmail(trimmedEmail, accessPass);
+    } catch (signInErr) {
+      const code = getErrorCode(signInErr);
+      if (code === 'auth/user-not-found' || code === 'auth/invalid-credential') {
+        try {
+          const defaultUsername = trimmedEmail
+            .split('@')[0]
+            .replace(/[^a-zA-Z0-9_-]/g, '_')
+            .slice(0, 20);
+          await registerAccount(trimmedEmail, accessPass, defaultUsername || 'suman_player');
+          return;
+        } catch (regErr) {
+          const regCode = getErrorCode(regErr);
+          if (regCode === 'auth/operation-not-allowed') {
+            await loginWithGoogle();
+            return;
+          }
+          if (regCode === 'auth/email-already-in-use') {
+            await loginWithGoogle();
+            return;
+          }
+          throw regErr;
+        }
+      }
+
+      if (code === 'auth/operation-not-allowed') {
+        await loginWithGoogle();
+        return;
+      }
+
+      throw signInErr;
+    }
+  };
+
+  const handleGateLogin = async (e: React.SyntheticEvent, preferGoogle = false) => {
     e.preventDefault();
     setError(null);
     setNotice(null);
 
     const trimmedEmail = email.trim();
-    if (!trimmedEmail.toLowerCase().includes('sumanzone')) {
+    if (!trimmedEmail || !trimmedEmail.toLowerCase().includes('sumanzone')) {
       setError('Email ID must include "sumanzone" (for example: player@sumanzone.com).');
       return;
     }
@@ -98,28 +156,17 @@ export default function LoginPage() {
         return;
       }
 
+      if (!password) {
+        setError('Please enter your access password.');
+        setBusy(false);
+        return;
+      }
+
       // 1. Verify sumanzone email + shared access password on server
       await verifySiteGate(trimmedEmail, password);
 
-      // 2. Ensure Firebase Authentication session is active
-      if (!firebaseUser) {
-        try {
-          await loginWithGoogle();
-        } catch (googleErr) {
-          const code =
-            typeof googleErr === 'object' && googleErr !== null && 'code' in googleErr
-              ? String((googleErr as { code?: unknown }).code)
-              : '';
-          if (code === 'auth/unauthorized-domain') {
-            throw googleErr;
-          }
-          try {
-            await loginWithEmail(trimmedEmail, password);
-          } catch {
-            throw googleErr;
-          }
-        }
-      }
+      // 2. Establish Firebase Authentication session
+      await ensureFirebaseSession(trimmedEmail, password, preferGoogle);
 
       navigate('/', { replace: true });
     } catch (err) {
@@ -150,7 +197,7 @@ export default function LoginPage() {
           {showSetupForm
             ? 'Set the shared member access password once to lock the arcade portal.'
             : mode === 'login'
-              ? 'Login is required to enter SUMAN ZONE and play games. Use an email ID containing sumanzone.'
+              ? 'Enter your email ID containing sumanzone and access password to verify and enter SUMAN ZONE.'
               : 'Enter your account email to receive a password reset link.'}
         </p>
 
@@ -216,7 +263,7 @@ export default function LoginPage() {
             </button>
           </form>
         ) : (
-          <form onSubmit={handleGateLogin} className="mt-6 space-y-4">
+          <form onSubmit={(e) => void handleGateLogin(e, false)} className="mt-6 space-y-4">
             <div>
               <label className="block text-xs font-medium text-slate-300">
                 Email ID <span className="text-slate-500">(must contain sumanzone)</span>
@@ -247,19 +294,28 @@ export default function LoginPage() {
 
             <button
               type="submit"
-              disabled={busy || gateStatusLoading}
-              className="h-11 w-full rounded-xl bg-indigo-600 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 disabled:opacity-50"
+              disabled={busy}
+              className="h-11 w-full cursor-pointer rounded-xl bg-indigo-600 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 disabled:opacity-50"
             >
               {busy
                 ? 'Verifying...'
-                : gateStatusLoading
-                  ? 'Checking portal...'
-                  : mode === 'reset'
-                    ? 'Send Reset Link'
-                    : firebaseUser
-                      ? 'Enter SUMAN ZONE'
-                      : 'Sign In to SUMAN ZONE'}
+                : mode === 'reset'
+                  ? 'Send Reset Link'
+                  : firebaseUser
+                    ? 'Verify Email & Enter SUMAN ZONE'
+                    : 'Verify Email & Sign In'}
             </button>
+
+            {mode === 'login' && !firebaseUser && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={(e) => void handleGateLogin(e, true)}
+                className="h-10 w-full cursor-pointer rounded-xl border border-slate-700 bg-[#070B14] text-xs font-semibold text-slate-200 transition-colors hover:border-indigo-500/60 hover:text-white disabled:opacity-50"
+              >
+                Verify Email & Continue with Google
+              </button>
+            )}
           </form>
         )}
 

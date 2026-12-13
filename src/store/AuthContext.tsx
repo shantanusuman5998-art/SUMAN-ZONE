@@ -58,9 +58,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch('/api/gate/status');
       const contentType = res.headers.get('content-type') ?? '';
       if (!contentType.includes('application/json')) {
-        setGateStatusError(
-          'Backend API (/api) is unreachable on this deployment. Check Vercel serverless configuration and database environment variables.',
-        );
+        setGateStatusError('Portal service is unavailable on this host. Please open the published app URL or retry.');
         return false;
       }
       const d = await res.json();

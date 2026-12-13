@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { z } from 'zod';
 import { and, desc, eq } from 'drizzle-orm';
-import { db, isDatabaseConfigured } from './db/index.ts';
+import { db } from './db/index.ts';
 import {
   categories,
   dailyChallenges,
@@ -46,35 +46,33 @@ async function getGateSigningSecret(): Promise<string> {
 
   if (cachedSigningSecret) return cachedSigningSecret;
 
-  if (isDatabaseConfigured()) {
-    try {
-      const existing = await db
-        .select({ settingValue: siteSettings.settingValue })
-        .from(siteSettings)
-        .where(eq(siteSettings.settingKey, GATE_SECRET_KEY))
-        .limit(1);
-      if (existing[0]?.settingValue) {
-        cachedSigningSecret = existing[0].settingValue;
-        return cachedSigningSecret;
-      }
-
-      const generated = crypto.randomBytes(32).toString('hex');
-      await db
-        .insert(siteSettings)
-        .values({ settingKey: GATE_SECRET_KEY, settingValue: generated })
-        .onConflictDoNothing({ target: siteSettings.settingKey });
-
-      const confirmed = await db
-        .select({ settingValue: siteSettings.settingValue })
-        .from(siteSettings)
-        .where(eq(siteSettings.settingKey, GATE_SECRET_KEY))
-        .limit(1);
-
-      cachedSigningSecret = confirmed[0]?.settingValue ?? generated;
+  try {
+    const existing = await db
+      .select({ settingValue: siteSettings.settingValue })
+      .from(siteSettings)
+      .where(eq(siteSettings.settingKey, GATE_SECRET_KEY))
+      .limit(1);
+    if (existing[0]?.settingValue) {
+      cachedSigningSecret = existing[0].settingValue;
       return cachedSigningSecret;
-    } catch {
-      // Fallback if DB is not yet migrated
     }
+
+    const generated = crypto.randomBytes(32).toString('hex');
+    await db
+      .insert(siteSettings)
+      .values({ settingKey: GATE_SECRET_KEY, settingValue: generated })
+      .onConflictDoNothing({ target: siteSettings.settingKey });
+
+    const confirmed = await db
+      .select({ settingValue: siteSettings.settingValue })
+      .from(siteSettings)
+      .where(eq(siteSettings.settingKey, GATE_SECRET_KEY))
+      .limit(1);
+
+    cachedSigningSecret = confirmed[0]?.settingValue ?? generated;
+    return cachedSigningSecret;
+  } catch {
+    // Fallback if settings table is unavailable
   }
 
   const envPass = process.env['SITE_ACCESS_PASSCODE']?.trim();
@@ -113,7 +111,6 @@ function constantTimeCompareStrings(a: string, b: string): boolean {
 }
 
 async function getStoredPasscodeHash(): Promise<string | null> {
-  if (!isDatabaseConfigured()) return null;
   const rows = await db
     .select({ settingValue: siteSettings.settingValue })
     .from(siteSettings)
@@ -125,7 +122,6 @@ async function getStoredPasscodeHash(): Promise<string | null> {
 async function isGateConfigured(): Promise<boolean> {
   const envPass = process.env['SITE_ACCESS_PASSCODE']?.trim();
   if (envPass) return true;
-  if (!isDatabaseConfigured()) return false;
   const dbHash = await getStoredPasscodeHash();
   return Boolean(dbHash);
 }
@@ -227,43 +223,23 @@ const requireAdmin = async (req: AuthRequest, res: express.Response, next: expre
   }
 };
 
-// Public Gate Status & Verification (strictly no secrets leaked)
+// Public Gate Status & Verification (strictly no secrets or internals leaked)
 app.get('/api/gate/status', async (_req, res) => {
   try {
-    const dbReady = isDatabaseConfigured();
-    const envPassSet = Boolean(process.env['SITE_ACCESS_PASSCODE']?.trim());
-    if (!dbReady && !envPassSet) {
-      res.json({
-        configured: false,
-        dbConfigured: false,
-        error: 'Database environment variables (DATABASE_URL or SQL_HOST) are not configured on this deployment.',
-      });
-      return;
-    }
     const configured = await isGateConfigured();
-    res.json({ configured, dbConfigured: dbReady });
+    res.json({ configured });
   } catch (error) {
     console.error('Gate status check failed:', error);
-    res.status(500).json({
-      configured: false,
-      dbConfigured: isDatabaseConfigured(),
-      error: 'Database connection failed. Check your database credentials and network access.',
-    });
+    res.status(500).json({ error: 'Unable to reach portal service. Please try again.' });
   }
 });
 
-// One-time first-run passcode setup (only succeeds when env var & DB hash are both unset)
+// One-time first-run passcode setup (only succeeds when env var & stored hash are both unset)
 app.post('/api/gate/setup', async (req, res) => {
   try {
     const envPass = process.env['SITE_ACCESS_PASSCODE']?.trim();
     if (envPass) {
-      res.status(409).json({ error: 'Access password is already configured via environment secrets.' });
-      return;
-    }
-    if (!isDatabaseConfigured()) {
-      res.status(503).json({
-        error: 'Database is not configured. Add DATABASE_URL (or SQL_HOST/SQL_USER/SQL_PASSWORD/SQL_DB_NAME) and SITE_ACCESS_PASSCODE in environment variables.',
-      });
+      res.status(409).json({ error: 'Access password is already configured.' });
       return;
     }
 

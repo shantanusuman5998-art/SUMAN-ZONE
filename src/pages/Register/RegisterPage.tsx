@@ -2,15 +2,28 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../store/AuthContext.tsx';
 
+function getErrorCode(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'code' in err) {
+    return String((err as { code?: unknown }).code);
+  }
+  return '';
+}
+
 function formatAuthError(err: unknown): string {
-  const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const code = getErrorCode(err);
   const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
 
   if (code === 'auth/unauthorized-domain') {
-    return `Domain "${host}" is not authorized in Firebase Authentication. Add "${host}" in Firebase Console → Authentication → Settings → Authorized domains.`;
+    return `Domain "${host}" is not authorized in your suman-zone Firebase project. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`;
   }
   if (code === 'auth/popup-closed-by-user') {
     return 'Google sign-in popup was closed before completing registration. Please try again.';
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return 'Email/Password sign-up is disabled in your suman-zone Firebase project. Enable Email/Password (or Google) under Firebase Console → Authentication → Sign-in method.';
+  }
+  if (code === 'auth/weak-password') {
+    return 'Firebase requires passwords to be at least 6 characters long.';
   }
   if (err instanceof Error) return err.message;
   return 'Registration failed.';
@@ -18,7 +31,8 @@ function formatAuthError(err: unknown): string {
 
 export default function RegisterPage() {
   const navigate = useNavigate();
-  const { isFullyAuthenticated, verifySiteGate, loginWithGoogle, registerAccount, firebaseUser } = useAuth();
+  const { isFullyAuthenticated, verifySiteGate, loginWithGoogle, loginWithEmail, registerAccount, firebaseUser } =
+    useAuth();
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -49,19 +63,15 @@ export default function RegisterPage() {
       await verifySiteGate(trimmedEmail, password);
       if (!firebaseUser) {
         try {
-          await loginWithGoogle();
-        } catch (googleErr) {
-          const code =
-            typeof googleErr === 'object' && googleErr !== null && 'code' in googleErr
-              ? String((googleErr as { code?: unknown }).code)
-              : '';
-          if (code === 'auth/unauthorized-domain') {
-            throw googleErr;
-          }
-          try {
-            await registerAccount(trimmedEmail, password, username.trim());
-          } catch {
-            throw googleErr;
+          await registerAccount(trimmedEmail, password, username.trim());
+        } catch (regErr) {
+          const code = getErrorCode(regErr);
+          if (code === 'auth/email-already-in-use') {
+            await loginWithEmail(trimmedEmail, password);
+          } else if (code === 'auth/operation-not-allowed') {
+            await loginWithGoogle();
+          } else {
+            throw regErr;
           }
         }
       }
@@ -128,9 +138,9 @@ export default function RegisterPage() {
           <button
             type="submit"
             disabled={busy}
-            className="h-11 w-full rounded-xl bg-indigo-600 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 disabled:opacity-50"
+            className="h-11 w-full cursor-pointer rounded-xl bg-indigo-600 text-sm font-semibold text-white transition-colors hover:bg-indigo-500 disabled:opacity-50"
           >
-            {busy ? 'Verifying...' : 'Verify & Create Account'}
+            {busy ? 'Verifying...' : 'Verify Email & Create Account'}
           </button>
         </form>
 

@@ -1,11 +1,11 @@
 {
-  "projectId": "enhanced-alignment-tlhpf",
-  "appId": "1:998826220809:web:f3cac9e4a3f3d11e3ac7d8",
-  "apiKey": "AIzaSyD7SChiisxJtdjUtM5vpWYz9nRmYKGCZFI",
-  "authDomain": "enhanced-alignment-tlhpf.firebaseapp.com",
-  "storageBucket": "enhanced-alignment-tlhpf.firebasestorage.app",
-  "messagingSenderId": "998826220809",
-  "measurementId": "",
-  "oAuthClientId": "998826220809-9mnh6adcl30m734ou53c26if1uadj34r.apps.googleusercontent.com",
+  "projectId": "suman-zone",
+  "appId": "1:23342943598:web:be34e18af39a0af152857f",
+  "apiKey": "AIzaSyBo94-q-mAWpn2m3bJvZ0DNiG5KzYE2FqE",
+  "authDomain": "suman-zone.firebaseapp.com",
+  "storageBucket": "suman-zone.firebasestorage.app",
+  "messagingSenderId": "23342943598",
+  "measurementId": "G-FF2BNEQP4V",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }
