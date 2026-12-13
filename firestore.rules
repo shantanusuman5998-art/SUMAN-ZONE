@@ -1,0 +1,218 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all unmatched paths by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidAvatarUrl(url) {
+      return url is string
+        && url.size() <= 500
+        && (url == '' || url.matches('^https://.*') || url.matches('^/src/assets/.*'));
+    }
+
+    function isValidLeaderboardPlayer(data, uid) {
+      return data.keys().hasAll([
+        'uid',
+        'username',
+        'avatarUrl',
+        'totalPoints',
+        'gamesPlayed',
+        'highestScore',
+        'weeklyPoints',
+        'weekKey',
+        'monthlyPoints',
+        'monthKey',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'username',
+        'avatarUrl',
+        'totalPoints',
+        'gamesPlayed',
+        'highestScore',
+        'weeklyPoints',
+        'weekKey',
+        'monthlyPoints',
+        'monthKey',
+        'updatedAt'
+      ])
+      && data.uid is string
+      && data.uid == request.auth.uid
+      && data.uid == uid
+      && data.uid.size() >= 1
+      && data.uid.size() <= 128
+      && data.username is string
+      && data.username.size() >= 1
+      && data.username.size() <= 40
+      && isValidAvatarUrl(data.avatarUrl)
+      && data.totalPoints is int
+      && data.totalPoints >= 0
+      && data.totalPoints <= 100000000
+      && data.gamesPlayed is int
+      && data.gamesPlayed >= 1
+      && data.gamesPlayed <= 1000000
+      && data.highestScore is int
+      && data.highestScore >= 0
+      && data.highestScore <= 1000000
+      && data.weeklyPoints is int
+      && data.weeklyPoints >= 0
+      && data.weeklyPoints <= 100000000
+      && data.weekKey is string
+      && data.weekKey.size() >= 7
+      && data.weekKey.size() <= 12
+      && data.weekKey.matches('^\\d{4}-W\\d{2}$')
+      && data.monthlyPoints is int
+      && data.monthlyPoints >= 0
+      && data.monthlyPoints <= 100000000
+      && data.monthKey is string
+      && data.monthKey.size() == 7
+      && data.monthKey.matches('^\\d{4}-\\d{2}$')
+      && data.updatedAt == request.time;
+    }
+
+    function isValidGameLeaderboardEntry(data, gameSlug, uid) {
+      return data.keys().hasAll([
+        'uid',
+        'username',
+        'avatarUrl',
+        'gameSlug',
+        'gameTitle',
+        'highestScore',
+        'totalPoints',
+        'gamesPlayed',
+        'difficulty',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'username',
+        'avatarUrl',
+        'gameSlug',
+        'gameTitle',
+        'highestScore',
+        'totalPoints',
+        'gamesPlayed',
+        'difficulty',
+        'updatedAt'
+      ])
+      && data.uid is string
+      && data.uid == request.auth.uid
+      && data.uid == uid
+      && data.uid.size() >= 1
+      && data.uid.size() <= 128
+      && data.username is string
+      && data.username.size() >= 1
+      && data.username.size() <= 40
+      && isValidAvatarUrl(data.avatarUrl)
+      && data.gameSlug is string
+      && data.gameSlug == gameSlug
+      && data.gameSlug.size() >= 2
+      && data.gameSlug.size() <= 60
+      && data.gameSlug.matches('^[a-z0-9-]+$')
+      && data.gameTitle is string
+      && data.gameTitle.size() >= 1
+      && data.gameTitle.size() <= 100
+      && data.highestScore is int
+      && data.highestScore >= 0
+      && data.highestScore <= 1000000
+      && data.totalPoints is int
+      && data.totalPoints >= 0
+      && data.totalPoints <= 100000000
+      && data.gamesPlayed is int
+      && data.gamesPlayed >= 1
+      && data.gamesPlayed <= 1000000
+      && data.difficulty in ['easy', 'medium', 'hard']
+      && data.updatedAt == request.time;
+    }
+
+    // Connection probe document
+    match /test/connection {
+      allow get: if true;
+      allow list, create, update, delete: if false;
+    }
+
+    // Global, weekly, and monthly player leaderboard standings (no PII stored)
+    match /leaderboard_players/{uid} {
+      allow get: if isSignedIn() && isValidId(uid);
+      allow list: if isSignedIn() && existing().totalPoints is int;
+
+      allow create: if isSignedIn()
+        && isValidId(uid)
+        && isValidLeaderboardPlayer(incoming(), uid);
+
+      allow update: if isSignedIn()
+        && isValidId(uid)
+        && isValidLeaderboardPlayer(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().gamesPlayed == existing().gamesPlayed + 1
+        && incoming().totalPoints >= existing().totalPoints
+        && incoming().highestScore >= existing().highestScore
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'username',
+          'avatarUrl',
+          'totalPoints',
+          'gamesPlayed',
+          'highestScore',
+          'weeklyPoints',
+          'weekKey',
+          'monthlyPoints',
+          'monthKey',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Per-game player leaderboard standings (no PII stored)
+    match /leaderboard_games/{gameSlug}/entries/{uid} {
+      allow get: if isSignedIn() && isValidId(gameSlug) && isValidId(uid);
+      allow list: if isSignedIn() && existing().highestScore is int;
+
+      allow create: if isSignedIn()
+        && isValidId(gameSlug)
+        && isValidId(uid)
+        && isValidGameLeaderboardEntry(incoming(), gameSlug, uid);
+
+      allow update: if isSignedIn()
+        && isValidId(gameSlug)
+        && isValidId(uid)
+        && isValidGameLeaderboardEntry(incoming(), gameSlug, uid)
+        && incoming().uid == existing().uid
+        && incoming().gameSlug == existing().gameSlug
+        && incoming().gamesPlayed == existing().gamesPlayed + 1
+        && incoming().totalPoints >= existing().totalPoints
+        && incoming().highestScore >= existing().highestScore
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'username',
+          'avatarUrl',
+          'gameTitle',
+          'highestScore',
+          'totalPoints',
+          'gamesPlayed',
+          'difficulty',
+          'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+  }
+}

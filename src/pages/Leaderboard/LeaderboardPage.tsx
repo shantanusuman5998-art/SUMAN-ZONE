@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Trophy } from 'lucide-react';
 import { authFetch } from '../../lib/firebase.ts';
+import { fetchFirebaseLeaderboard } from '../../lib/firebaseLeaderboard.ts';
 import type { GameItem, LeaderboardEntry } from '../../types/arcade.ts';
 
 type Scope = 'global' | 'weekly' | 'monthly' | 'game';
@@ -36,15 +37,29 @@ export default function LeaderboardPage() {
       params.set('gameSlug', gameSlug);
     }
 
-    authFetch(`/api/leaderboard?${params.toString()}`)
-      .then((r) => r.json())
-      .then((d) => {
-        if (active) setEntries(d.entries ?? []);
-      })
-      .catch(() => {})
-      .finally(() => {
+    const load = async () => {
+      try {
+        const [firebaseResult, apiResult] = await Promise.allSettled([
+          fetchFirebaseLeaderboard({ scope, gameSlug, page, pageSize: 20 }),
+          authFetch(`/api/leaderboard?${params.toString()}`).then((r) => r.json()),
+        ]);
+
+        if (!active) return;
+
+        const fbEntries =
+          firebaseResult.status === 'fulfilled' ? firebaseResult.value : [];
+        const apiEntries =
+          apiResult.status === 'fulfilled' ? (apiResult.value?.entries ?? []) : [];
+
+        setEntries(fbEntries.length > 0 ? fbEntries : apiEntries);
+      } catch {
+        if (active) setEntries([]);
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    };
+
+    void load();
 
     return () => {
       active = false;
@@ -57,7 +72,7 @@ export default function LeaderboardPage() {
         <div>
           <h1 className="font-display text-3xl font-bold text-white sm:text-4xl">Leaderboards</h1>
           <p className="mt-2 text-sm text-slate-400">
-            Rankings compiled exclusively from server-verified game sessions.
+            Rankings synced to Firebase Firestore from verified game sessions.
           </p>
         </div>
 

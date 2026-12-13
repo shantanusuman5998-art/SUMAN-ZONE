@@ -14,6 +14,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { authFetch } from '../../lib/firebase.ts';
+import { saveScoreToFirebaseLeaderboard } from '../../lib/firebaseLeaderboard.ts';
 import { useAuth } from '../../store/AuthContext.tsx';
 import type { Difficulty, GameItem, GameProps } from '../../types/arcade.ts';
 import { arcadeSfx } from '../../utils/sound.ts';
@@ -23,10 +24,17 @@ interface GameShellProps {
   initialBest: number;
   initialFavorite: boolean;
   GameComponent: React.ComponentType<GameProps>;
+  onScoreSaved?: () => void;
 }
 
-export function GameShell({ game, initialBest, initialFavorite, GameComponent }: GameShellProps) {
-  const { firebaseUser, refreshProfile } = useAuth();
+export function GameShell({
+  game,
+  initialBest,
+  initialFavorite,
+  GameComponent,
+  onScoreSaved,
+}: GameShellProps) {
+  const { firebaseUser, profile, refreshProfile } = useAuth();
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const [difficulty, setDifficulty] = useState<Difficulty>(
@@ -147,13 +155,36 @@ export function GameShell({ game, initialBest, initialFavorite, GameComponent }:
             return;
           }
           setBestScore((prev) => Math.max(prev, data.personalBest ?? finalScore));
-          setSubmitStatus('Score verified and saved to leaderboard.');
           if (Array.isArray(data.newlyUnlocked) && data.newlyUnlocked.length > 0) {
             setUnlockedToast(data.newlyUnlocked.map((a: { title: string; points: number }) => `${a.title} (+${a.points} pts)`));
           }
           if (data.challengeCompletedNow) {
             setChallengeWon(true);
           }
+
+          try {
+            const playerName =
+              profile?.username ||
+              firebaseUser.displayName ||
+              firebaseUser.email?.split('@')[0] ||
+              'suman_player';
+            const playerAvatar = profile?.avatarUrl || firebaseUser.photoURL || '';
+            await saveScoreToFirebaseLeaderboard({
+              username: playerName,
+              avatarUrl: playerAvatar,
+              gameSlug: game.slug,
+              gameTitle: game.title,
+              score: finalScore,
+              difficulty,
+            });
+            setSubmitStatus('Score verified and saved to Firebase leaderboard.');
+          } catch {
+            setSubmitStatus(
+              'Score verified! Enable Firestore & publish rules in suman-zone to sync Firebase leaderboard.',
+            );
+          }
+
+          onScoreSaved?.();
           void refreshProfile();
         } catch {
           setSubmitStatus('Network error while submitting verified score.');
@@ -162,7 +193,7 @@ export function GameShell({ game, initialBest, initialFavorite, GameComponent }:
         setSubmitStatus('Sign in to save verified scores to global leaderboards.');
       }
     },
-    [firebaseUser, game.slug, refreshProfile, soundEnabled],
+    [difficulty, firebaseUser, game.slug, game.title, onScoreSaved, profile, refreshProfile, soundEnabled],
   );
 
   const toggleSound = () => {

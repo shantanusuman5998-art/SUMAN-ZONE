@@ -4,14 +4,14 @@ import { ArrowLeft, Trophy } from 'lucide-react';
 import { GameShell } from '../../components/games/GameShell.tsx';
 import { GAME_REGISTRY } from '../../games/registry.ts';
 import { authFetch } from '../../lib/firebase.ts';
+import { fetchFirebaseGameTopScores } from '../../lib/firebaseLeaderboard.ts';
 import { useAuth } from '../../store/AuthContext.tsx';
 import type { GameItem } from '../../types/arcade.ts';
 
 interface TopScoreRow {
-  id: number;
+  id: number | string;
   score: number;
   difficulty: string;
-  durationSeconds: number;
   createdAt: string;
   username: string;
   avatarUrl: string;
@@ -27,6 +27,13 @@ export default function GameDetailsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const refreshTopScores = async (targetSlug: string) => {
+    const fbTop = await fetchFirebaseGameTopScores(targetSlug).catch(() => []);
+    if (fbTop.length > 0) {
+      setTopScores(fbTop);
+    }
+  };
+
   useEffect(() => {
     if (!slug) return;
     let active = true;
@@ -34,14 +41,17 @@ export default function GameDetailsPage() {
 
     const fetchDetail = async () => {
       try {
-        const res = await authFetch(`/api/games/${slug}`);
+        const [res, fbTop] = await Promise.all([
+          authFetch(`/api/games/${slug}`),
+          fetchFirebaseGameTopScores(slug).catch(() => []),
+        ]);
         if (!res.ok) {
           throw new Error(res.status === 404 ? 'Game not found.' : 'Failed to load game.');
         }
         const data = await res.json();
         if (!active) return;
         setGame(data.game);
-        setTopScores(data.topScores ?? []);
+        setTopScores(fbTop.length > 0 ? fbTop : (data.topScores ?? []));
         setPersonalBest(data.personalBest ?? 0);
         setIsFavorite(Boolean(data.isFavorite));
         setError(null);
@@ -108,6 +118,9 @@ export default function GameDetailsPage() {
                 initialBest={personalBest}
                 initialFavorite={isFavorite}
                 GameComponent={GameComponent}
+                onScoreSaved={() => {
+                  if (slug) void refreshTopScores(slug);
+                }}
               />
             </Suspense>
           ) : (

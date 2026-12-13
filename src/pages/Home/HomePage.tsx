@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Calendar, Play, Search, Trophy } from 'lucide-react';
 import { GameThumbnail } from '../../components/common/GameThumbnail.tsx';
 import { authFetch } from '../../lib/firebase.ts';
+import { fetchFirebaseLeaderboard } from '../../lib/firebaseLeaderboard.ts';
 import type { DailyChallengeItem, GameItem, LeaderboardEntry } from '../../types/arcade.ts';
 
 interface HomeStats {
@@ -31,12 +32,13 @@ export default function HomePage() {
     let active = true;
     async function load() {
       try {
-        const [gamesRes, newestRes, challRes, leadRes, statsRes] = await Promise.all([
+        const [gamesRes, newestRes, challRes, leadRes, statsRes, fbLeadRes] = await Promise.all([
           authFetch('/api/games?sort=popular'),
           authFetch('/api/games?sort=newest'),
           authFetch('/api/challenges/today'),
           authFetch('/api/leaderboard?scope=global&pageSize=5'),
           authFetch('/api/stats'),
+          fetchFirebaseLeaderboard({ scope: 'global', pageSize: 5 }).catch(() => []),
         ]);
         if (!active) return;
 
@@ -52,7 +54,9 @@ export default function HomePage() {
           const d = await challRes.json();
           setChallenges(d.challenges ?? []);
         }
-        if (leadRes.ok) {
+        if (fbLeadRes.length > 0) {
+          setLeaders(fbLeadRes);
+        } else if (leadRes.ok) {
           const d = await leadRes.json();
           setLeaders(d.entries ?? []);
         }

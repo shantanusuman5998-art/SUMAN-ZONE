@@ -1,0 +1,151 @@
+{
+  "entities": {
+    "LeaderboardPlayer": {
+      "title": "LeaderboardPlayer",
+      "description": "Aggregated player ranking record stored in Firestore for global, weekly, and monthly leaderboards.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Authentication user UID."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Public display username."
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Avatar URL or bundled asset path."
+        },
+        "totalPoints": {
+          "type": "integer",
+          "description": "Cumulative verified arcade points."
+        },
+        "gamesPlayed": {
+          "type": "integer",
+          "description": "Total verified games completed."
+        },
+        "highestScore": {
+          "type": "integer",
+          "description": "Highest verified single-run score across all games."
+        },
+        "weeklyPoints": {
+          "type": "integer",
+          "description": "Verified points earned in the active UTC week."
+        },
+        "weekKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 12,
+          "pattern": "^\\d{4}-W\\d{2}$",
+          "description": "ISO UTC week identifier (YYYY-Www)."
+        },
+        "monthlyPoints": {
+          "type": "integer",
+          "description": "Verified points earned in the active UTC month."
+        },
+        "monthKey": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 7,
+          "pattern": "^\\d{4}-\\d{2}$",
+          "description": "UTC month identifier (YYYY-MM)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last leaderboard update."
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "avatarUrl",
+        "totalPoints",
+        "gamesPlayed",
+        "highestScore",
+        "weeklyPoints",
+        "weekKey",
+        "monthlyPoints",
+        "monthKey",
+        "updatedAt"
+      ]
+    },
+    "GameLeaderboardEntry": {
+      "title": "GameLeaderboardEntry",
+      "description": "Per-game player ranking entry stored in Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "gameSlug": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "gameTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "highestScore": {
+          "type": "integer"
+        },
+        "totalPoints": {
+          "type": "integer"
+        },
+        "gamesPlayed": {
+          "type": "integer"
+        },
+        "difficulty": {
+          "type": "string",
+          "enum": ["easy", "medium", "hard"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "avatarUrl",
+        "gameSlug",
+        "gameTitle",
+        "highestScore",
+        "totalPoints",
+        "gamesPlayed",
+        "difficulty",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/leaderboard_players/{uid}": {
+      "schema": { "$ref": "#/entities/LeaderboardPlayer" },
+      "description": "Publicly readable (signed-in) player standings for global, weekly, and monthly leaderboards."
+    },
+    "/leaderboard_games/{gameSlug}/entries/{uid}": {
+      "schema": { "$ref": "#/entities/GameLeaderboardEntry" },
+      "description": "Game-specific player standings ordered by highestScore."
+    }
+  }
+}
